@@ -10,3 +10,6 @@ fmt-*.log
 tests-*.log
 test-compile-*.log
 
+# macOS / IDE local files
+.DS_Store
+.openidea/
