@@ -3,8 +3,9 @@
 
 use super::{
     key_event_to_id, mpsc, paused_heartbeat_count, picker_viewport_rows, tray_goal_label,
-    AgentView, BashActivityUpdate, CommandCatalogUpdate, DockFocusSource, FactoryUpdate, GoalPanel,
-    HeartbeatsUpdate, InfoContent, InfoPanelAction, KeyEvent, Overlay, Result, SessionUi, Value,
+    AgentView, BashActivityUpdate, CommandCatalogUpdate, DockFocusSource, FactoryUpdate, GitUpdate,
+    GoalPanel, HeartbeatsUpdate, InfoContent, InfoPanelAction, KeyEvent, Overlay, Result,
+    SessionUi, Value,
 };
 
 pub(crate) struct ActivityUpdates {
@@ -14,6 +15,7 @@ pub(crate) struct ActivityUpdates {
     pub library: mpsc::UnboundedSender<crate::session_ui::LibraryUpdate>,
     pub commands: mpsc::UnboundedSender<CommandCatalogUpdate>,
     pub command_outcomes: mpsc::UnboundedSender<crate::session_ui::CommandOutcome>,
+    pub git: mpsc::UnboundedSender<GitUpdate>,
 }
 
 impl SessionUi {

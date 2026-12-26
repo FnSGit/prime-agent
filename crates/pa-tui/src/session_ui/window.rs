@@ -850,6 +850,7 @@ mod tests {
                 library: mpsc::unbounded_channel().0,
                 commands: mpsc::unbounded_channel().0,
                 command_outcomes: mpsc::unbounded_channel().0,
+                git: mpsc::unbounded_channel().0,
             },
             page_tx.clone(),
         )

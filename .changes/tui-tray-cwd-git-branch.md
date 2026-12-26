@@ -1,0 +1,1 @@
+- The TUI tray now shows the session working directory and its git branch, refreshed in the background every 2s.

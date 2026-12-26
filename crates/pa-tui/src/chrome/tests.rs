@@ -877,6 +877,55 @@ fn top_bar_centers_name_with_cost() {
 }
 
 #[test]
+fn tray_shows_the_cwd_and_git_branch() {
+    let state = ChromeState {
+        cwd: "/tmp/project".to_string(),
+        git_branch: Some("blunt/dev".to_string()),
+        model_id: Some("faux-1".to_string()),
+        ..Default::default()
+    };
+    let line = render_tray(&state, &theme(), 120);
+    let text = line.iter().map(|s| s.content.as_str()).collect::<String>();
+    assert!(
+        text.contains("/tmp/project \u{2387} blunt/dev"),
+        "the location segment shows the cwd and branch: {text}"
+    );
+    assert_eq!(str_width(&text), 120);
+}
+
+#[test]
+fn tray_drops_the_cwd_before_the_branch_on_a_narrow_row() {
+    let state = ChromeState {
+        show_manage: true,
+        cwd: "/tmp/project".to_string(),
+        git_branch: Some("blunt/dev".to_string()),
+        model_id: Some("faux-1".to_string()),
+        ..Default::default()
+    };
+    let line = render_tray(&state, &theme(), 32);
+    let text = line.iter().map(|s| s.content.as_str()).collect::<String>();
+    assert!(text.contains("\u{2387} blunt/dev"), "{text}");
+    assert!(
+        !text.contains("/tmp/project"),
+        "the cwd drops when under 8 columns remain for it: {text}"
+    );
+    assert_eq!(str_width(&text), 32, "text: {text:?}");
+}
+
+#[test]
+fn splash_shows_the_git_branch_below_the_cwd() {
+    let state = ChromeState {
+        version: "0.0.0".to_string(),
+        cwd: "/tmp/project".to_string(),
+        git_branch: Some("blunt/dev".to_string()),
+        ..Default::default()
+    };
+    let lines = render_splash(&state, &theme(), 120);
+    let text = |line: &Line| line.iter().map(|s| s.content.as_str()).collect::<String>();
+    assert!(lines.iter().any(|l| text(l).contains("git blunt/dev")));
+}
+
+#[test]
 fn tray_left_and_right_labels() {
     let state = ChromeState {
         show_manage: true,

@@ -305,6 +305,7 @@ impl SessionUi {
             bash_list_epoch: 0,
             session_closed: false,
             bash_updates: activity_updates.bash,
+            git_updates: activity_updates.git,
             factory_graph: serde_json::json!({"runs": []}),
             factory_overview: serde_json::json!({"runs": []}),
             factory_view_session: None,
@@ -610,6 +611,9 @@ impl SessionUi {
         // every fold (the poll's serialization makes an immediate
         // request safe — the in-flight slot frees on its own cycle).
         self.spawn_factory_refresh();
+        // The git label follows the attached session's cwd; the read is off-loop and
+        // lands through `git_updates` like the other activity polls.
+        self.spawn_git_refresh();
         self.pending_model = reconstructed.model_id;
         self.pending_model_provider = reconstructed.model_provider;
         self.pending_thinking_suffix = reconstructed.thinking_suffix;
@@ -826,6 +830,10 @@ impl SessionUi {
         let _ = self.queue_selection.reset();
         view.queue_selected = None;
         view.chrome.chat_name = self.session_display();
+        // The location segment follows the attached session's cwd; a rebuild starts
+        // without a git label so the previous session's branch never shows.
+        view.chrome.cwd = self.session_cwd.to_string_lossy().to_string();
+        view.chrome.git_branch = None;
         view.chrome.context = self.context;
         // The rebuilt transcript invalidates the announcement row tracking;
         // the goal state itself carries over (seeded at attach).
@@ -1101,12 +1109,55 @@ mod backfill_tests {
                 library: mpsc::unbounded_channel().0,
                 commands: mpsc::unbounded_channel().0,
                 command_outcomes: mpsc::unbounded_channel().0,
+                git: mpsc::unbounded_channel().0,
             },
             backfill_tx,
         )
         .await
         .unwrap();
         (session, server)
+    }
+
+    /// The git label lands on the tray for the attached session only: a read from another
+    /// attach is dropped, an unchanged label leaves the frame clean, and a vanished label
+    /// (cwd left its repository) clears the segment.
+    #[tokio::test]
+    async fn a_git_label_lands_on_the_attached_session_only() {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            let dir = tempfile::tempdir().unwrap();
+            let socket = dir.path().join("git.sock");
+            let (mut session, server) = mock_session(&socket, mpsc::unbounded_channel().0).await;
+            let mut view = AgentView::new(crate::theme::Theme::builtin(
+                "prime",
+                crate::theme::ColorMode::TrueColor,
+            ));
+            let update = |session: &str, branch: Option<&str>| crate::session_ui::GitUpdate {
+                session: session.to_string(),
+                label: branch.map(|branch| crate::git_branch::GitLabel::Branch(branch.to_string())),
+            };
+            let attached = session.active_session_id.clone();
+
+            session.dirty = false;
+            session.apply_git_update(update(&attached, Some("blunt/dev")), &mut view);
+            assert_eq!(view.chrome.git_branch.as_deref(), Some("blunt/dev"));
+            assert!(session.dirty, "a changed label dirties the frame");
+
+            session.dirty = false;
+            session.apply_git_update(update(&attached, Some("blunt/dev")), &mut view);
+            assert!(!session.dirty, "an unchanged label leaves the frame clean");
+
+            session.apply_git_update(update("another-session", Some("main")), &mut view);
+            assert_eq!(view.chrome.git_branch.as_deref(), Some("blunt/dev"));
+
+            session.apply_git_update(update(&attached, None), &mut view);
+            assert_eq!(view.chrome.git_branch, None);
+            assert!(session.dirty, "a vanished label dirties the frame");
+
+            drop(session);
+            server.abort();
+        })
+        .await
+        .expect("mock session open and fold complete within ten seconds");
     }
 
     /// A drill-in reply that lands after a run page opened over the machines page drops: Esc
@@ -1812,6 +1863,7 @@ mod backfill_tests {
                 library: mpsc::unbounded_channel().0,
                 commands: mpsc::unbounded_channel().0,
                 command_outcomes: mpsc::unbounded_channel().0,
+                git: mpsc::unbounded_channel().0,
             },
             mpsc::unbounded_channel().0,
         )

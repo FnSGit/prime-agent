@@ -8,6 +8,7 @@ mod auth;
 mod bash;
 mod commands;
 mod factory;
+mod git;
 mod heartbeats;
 mod keys;
 mod library;
@@ -32,6 +33,7 @@ pub(crate) use bash::BashActivityUpdate;
 use bash::{ResyncBash, SideBashRun};
 pub(crate) use commands::SessionNameNote;
 pub(crate) use factory::FactoryUpdate;
+pub(crate) use git::GitUpdate;
 use heartbeats::paused_heartbeat_count;
 pub(crate) use heartbeats::HeartbeatsUpdate;
 /// The opening phase's echo gate (run.rs): the fresh-state projection of
@@ -325,6 +327,9 @@ pub(crate) struct SessionUi {
     /// shells until the next attach clears the flag.
     session_closed: bool,
     bash_updates: mpsc::UnboundedSender<BashActivityUpdate>,
+    /// Where the activity poll's background git-label reads deliver (the run loop folds
+    /// them into the tray).
+    git_updates: mpsc::UnboundedSender<GitUpdate>,
     /// The last `factory_activity` graph reply (the `bash_activities`
     /// pattern): the always-on 2s poll keeps it current whether or not
     /// the page is open. Every reader scopes it to the attached

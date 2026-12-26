@@ -242,6 +242,8 @@ async fn run_interactive_surface(
     let (auth_panel_tx, mut auth_panel_rx) =
         mpsc::unbounded_channel::<crate::auth_panel::AuthPanelRequest>();
     let (bash_tx, mut bash_rx) = mpsc::unbounded_channel::<crate::session_ui::BashActivityUpdate>();
+    // The git-label poll's blocking reads report here; the loop folds them into the tray.
+    let (git_tx, mut git_rx) = mpsc::unbounded_channel::<crate::session_ui::GitUpdate>();
     // Background factory refreshes (the factory page's watch+graph
     // cadence and the dock count's poll) report here; the loop folds them
     // into the session — the open page's panels and the dock's count.
@@ -404,6 +406,7 @@ async fn run_interactive_surface(
                     let auth_panel_tx = auth_panel_tx.clone();
                     let heartbeats_tx = heartbeats_tx.clone();
                     let bash_tx = bash_tx.clone();
+                    let git_tx = git_tx.clone();
                     let factory_tx = factory_tx.clone();
                     let library_tx = library_tx.clone();
                     let commands_tx = commands_tx.clone();
@@ -438,6 +441,7 @@ async fn run_interactive_surface(
                                 library: library_tx,
                                 commands: commands_tx,
                                 command_outcomes: command_tx,
+                                git: git_tx,
                             },
                             page_tx,
                         )
@@ -883,6 +887,7 @@ async fn run_interactive_surface(
     // queued behind the open dispatch first, in order.
     let mut last_bash_refresh = Instant::now();
     let mut last_factory_refresh = Instant::now();
+    let mut last_git_refresh = Instant::now();
     // The enhanced-key modes settle once (kitty answer or fallback) and
     // report one adoption event; headless runs hold pipes and never probe.
     let mut enhanced_keys_pending = renderer.is_terminal();
@@ -1615,6 +1620,11 @@ async fn run_interactive_surface(
                     session.apply_bash_activity(update, &mut view);
                 }
             }
+            maybe_git = git_rx.recv() => {
+                if let Some(update) = maybe_git {
+                    session.apply_git_update(update, &mut view);
+                }
+            }
             maybe_factory = factory_rx.recv() => {
                 if let Some(update) = maybe_factory {
                     session.apply_factory_update(update, &mut view);
@@ -1824,6 +1834,18 @@ async fn run_interactive_surface(
                 last_bash_refresh = Instant::now();
                 session.spawn_bash_activity_refresh();
                 session.refresh_heartbeat_countdowns(&mut view);
+            }
+            () = async {
+                // The 2s git-label poll: a blocking read of the attached session cwd's
+                // HEAD, delivered through `git_rx`. The label repaints only when it
+                // changed, so an idle loop stays frame-clean.
+                tokio::time::sleep_until(
+                    tokio::time::Instant::from_std(last_git_refresh + ACTIVITY_POLL_INTERVAL),
+                )
+                .await;
+            } => {
+                last_git_refresh = Instant::now();
+                session.spawn_git_refresh();
             }
             () = async {
                 // The factory lane's 2s poll: the bash poll's cadence

@@ -45,6 +45,9 @@ pub struct ChromeState {
     pub version: String,
     /// Session working directory (splash `cwd` line; `~`-compressed).
     pub cwd: String,
+    /// The working directory's git label (branch name, or `@<short>` for a detached HEAD);
+    /// `None` hides the tray's git segment (not a repository, or not yet read).
+    pub git_branch: Option<String>,
     /// Current model id (splash `model` line; `None` hides the line).
     pub model_id: Option<String>,
     /// The current model's provider: two providers can carry the same id,
@@ -422,6 +425,18 @@ pub fn render_splash(state: &ChromeState, theme: &Theme, width: usize) -> Vec<Li
             Span::styled(cwd, muted),
         ]);
     }
+    if let Some(branch) = &state.git_branch {
+        let branch_label = "git ";
+        let branch = truncate_to_width(
+            branch,
+            meta_width.saturating_sub(str_width(branch_label)).max(1),
+            "",
+        );
+        meta_lines.push(vec![
+            Span::styled(branch_label.to_string(), dim),
+            Span::styled(branch, muted),
+        ]);
+    }
 
     let mut lines: Vec<Line> = vec![Vec::new()];
     let row_count = logo_raw.len().max(meta_lines.len());
@@ -574,12 +589,82 @@ pub fn render_tray_with_hint(
     }
     let left_width: usize = left.iter().map(|s| str_width(&s.content)).sum();
     let right_width: usize = right.iter().map(|s| str_width(&s.content)).sum();
-    let gap = width.saturating_sub(left_width + right_width);
+    // The location segment (cwd and git branch) fills what the manage hint and the
+    // right-side labels leave free; a narrow terminal drops it instead of squeezing them.
+    let separator = if left.is_empty() { 0 } else { 5 };
+    let budget = width.saturating_sub(left_width + right_width + separator);
+    let location = state
+        .tray_override
+        .is_none()
+        .then(|| tray_location(state, theme, budget))
+        .flatten();
+    let location_width: usize = location
+        .as_ref()
+        .map_or(0, |spans| spans.iter().map(|s| str_width(&s.content)).sum());
+    let used = left_width + separator * usize::from(location.is_some()) + location_width;
+    let gap = width.saturating_sub(used + right_width);
     let mut line: Line = Vec::new();
     line.extend(left);
+    if let Some(spans) = location {
+        if separator > 0 {
+            line.push(Span::styled("  \u{00b7}  ".to_string(), dim));
+        }
+        line.extend(spans);
+    }
     line.push(Span::styled(" ".repeat(gap), Style::default()));
     line.extend(right);
     (line, hint)
+}
+
+/// The tray's location segment: the session cwd (`~`-compressed, middle-truncated) and its git
+/// branch, fitted into `budget` columns. The branch keeps its width (the short primary
+/// signal); the cwd takes what remains and drops below 8 columns. `None` when neither shows.
+fn tray_location(state: &ChromeState, theme: &Theme, budget: usize) -> Option<Line> {
+    let branch = state
+        .git_branch
+        .as_deref()
+        .map(|branch| format!("\u{2387} {branch}"));
+    let cwd = (!state.splash_hide_cwd && !state.cwd.is_empty()).then(|| {
+        let home = pa_types::platform::home_dir().map(|home| home.to_string_lossy().into_owned());
+        format_splash_cwd(&state.cwd, home.as_deref())
+    });
+    let branch_width = branch.as_deref().map_or(0, str_width);
+    let cwd_budget = match (&cwd, &branch) {
+        (Some(_), Some(_)) => budget.saturating_sub(branch_width + 1),
+        (Some(_), None) => budget,
+        _ => 0,
+    };
+    let dim = theme.fg_style(ThemeColor::Dim);
+    let muted = theme.fg_style(ThemeColor::Muted);
+    let mut spans: Line = Vec::new();
+    if let Some(cwd) = cwd {
+        if cwd_budget >= 8 || (branch.is_none() && cwd_budget > 0) {
+            let text = fit_to_width(truncate_path_middle(&cwd, cwd_budget), cwd_budget);
+            spans.push(Span::styled(text, dim));
+        }
+    }
+    if let Some(branch) = branch {
+        let used: usize = spans.iter().map(|s| str_width(&s.content)).sum();
+        let remaining = budget.saturating_sub(used + usize::from(used > 0));
+        if remaining >= 4 {
+            if used > 0 {
+                spans.push(Span::styled(" ".to_string(), Style::default()));
+            }
+            spans.push(Span::styled(fit_to_width(branch, remaining), muted));
+        }
+    }
+    (!spans.is_empty()).then_some(spans)
+}
+
+/// Truncate `value` to `width` columns with an ellipsis, never exceeding `width`.
+fn fit_to_width(value: String, width: usize) -> String {
+    if str_width(&value) <= width {
+        return value;
+    }
+    if width == 0 {
+        return String::new();
+    }
+    truncate_to_width(&value, width - 1, "\u{2026}")
 }
 
 /// The tray model label's thinking-effort suffix: a model without
